@@ -1,0 +1,10 @@
+{
+  "name": "gtasks-pwa",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "test": "node --test tests/store.test.mjs",
+    "icons": "node tools/icons.mjs"
+  }
+}
