@@ -13,12 +13,14 @@ export const redirectUri = () => new URL('./', location.href.split(/[?#]/)[0]).h
 export const account = () => localStorage.getItem(ACCOUNT);
 export const setAccount = (email) => localStorage.setItem(ACCOUNT, email);
 
-export function token() {
+/** The stored token, but only if it was issued to this very account. */
+export function token(email) {
   try {
     const t = JSON.parse(localStorage.getItem(TOKEN));
-    return t && t.exp > Date.now() ? t.value : null;
+    return email && t && t.email === email && t.exp > Date.now() ? t.value : null;
   } catch { return null; }
 }
+export const saveToken = (t, email) => localStorage.setItem(TOKEN, JSON.stringify({ ...t, email }));
 export const dropToken = () => localStorage.removeItem(TOKEN);
 export function signOut() { dropToken(); localStorage.removeItem(ACCOUNT); }
 
@@ -27,7 +29,7 @@ export function signIn({ silent = false } = {}) {
   localStorage.setItem(STATE, state);
   const q = new URLSearchParams({
     client_id: CLIENT_ID, redirect_uri: redirectUri(), response_type: 'token',
-    scope: SCOPE, state, include_granted_scopes: 'true',
+    scope: SCOPE, state,
   });
   if (account()) q.set('login_hint', account());
   if (silent) q.set('prompt', 'none');
@@ -36,7 +38,8 @@ export function signIn({ silent = false } = {}) {
   if (silent) location.replace(url); else location.assign(url);
 }
 
-/** Reads Google's reply from the URL fragment. Returns null, {ok} or {error}. */
+/** Reads Google's reply from the URL fragment. Returns null, {token} or {error}.
+ * The token is not stored: the caller must first find out whose it is. */
 export function consumeRedirect() {
   const p = new URLSearchParams(location.hash.slice(1));
   if (!p.has('state')) return null;
@@ -47,17 +50,14 @@ export function consumeRedirect() {
   if (p.has('error')) return { error: p.get('error') };
   if (!p.get('access_token')) return { error: 'no_token' };
   if (!(p.get('scope') || '').includes('/auth/tasks')) return { error: 'tasks_scope_denied' };
-  localStorage.setItem(TOKEN, JSON.stringify({
-    value: p.get('access_token'),
-    exp: Date.now() + (Number(p.get('expires_in')) - 60) * 1000,
-  }));
-  return { ok: true };
+  return { token: { value: p.get('access_token'), exp: Date.now() + (Number(p.get('expires_in')) - 60) * 1000 } };
 }
 
-export async function fetchEmail() {
-  const r = await fetch(USERINFO, { headers: { Authorization: 'Bearer ' + token() } });
-  if (!r.ok) throw new Error('userinfo ' + r.status);
-  return (await r.json()).email;
+export async function fetchEmail(value) {
+  const r = await fetch(USERINFO, { headers: { Authorization: 'Bearer ' + value } });
+  const email = r.ok && (await r.json()).email;
+  if (!email) throw new Error('userinfo ' + r.status);
+  return email;
 }
 
 /** navigator.onLine can lie; make sure Google is reachable before leaving the page. */

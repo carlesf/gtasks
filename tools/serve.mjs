@@ -1,11 +1,12 @@
-// Tiny static server for local use: npm start -> http://localhost:5173
+// Tiny static server for local use: npm start -> http://localhost:48730
+// An unusual port on purpose: other projects on the same port would share this app's storage.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../app', import.meta.url));
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
-const port = Number(process.env.PORT) || 5173;
+const port = Number(process.env.PORT) || 48730;
 createServer(async (req, res) => {
   try {
     let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);

@@ -29,7 +29,10 @@ const PREFS = demo ? 'gt.demoPrefs' : 'gt.prefs';
 const prefs = { view: 'today', byDate: {}, lastList: null, ...JSON.parse(localStorage.getItem(PREFS) || '{}') };
 const setPref = (k, v) => { prefs[k] = v; localStorage.setItem(PREFS, JSON.stringify(prefs)); };
 
-const SMART = { today: ['Today', 'today'], upcoming: ['Upcoming', 'upcoming'], all: ['All tasks', 'all'] };
+// No prototype, so that a crafted ?view=constructor is not mistaken for a view.
+const SMART = Object.assign(Object.create(null), { today: ['Today', 'today'], upcoming: ['Upcoming', 'upcoming'], all: ['All tasks', 'all'] });
+const DATA = 'gt.data';
+let me = null; // the account this window works for; never changes without a reload
 let store, selected = null, query = '', dragging = null, doneOpen = false;
 let newDue = null; // null = the view's default, '' = explicitly no date
 let newList = null;
@@ -38,6 +41,7 @@ const narrow = matchMedia('(max-width: 760px)');
 
 // ---------------------------------------------------------------- start-up
 async function boot() {
+  if (window.top !== window.self) return; // never run inside someone else's page
   // App shortcuts and shared text must survive a trip to Google and back.
   const shared = ['title', 'text', 'url'].map((k) => params.get(k)).filter(Boolean);
   if (shared.length || params.has('new') || params.has('view')) {
@@ -55,21 +59,11 @@ async function boot() {
   const back = auth.consumeRedirect();
   if (!auth.configured()) return welcome('Google sign-in has not been set up yet. Add an OAuth client ID to app/js/config.js (the README walks through it), or look around with sample tasks first.', false);
 
-  const api = new Api({ getToken: auth.token, onExpired: auth.dropToken });
-  const lock = navigator.locks ? (fn) => navigator.locks.request('gt.sync', fn) : undefined;
-  store = new Store({ api, storage: localStorage, onChange: render, lock, onRejected: (m) => toast('Google refused a change: ' + m) });
-  window.addEventListener('storage', (e) => {
-    if (e.key === store.key) { store.load(); store.rev++; render(); }
-    if (e.key === 'gt.account' && !e.newValue) location.reload();
-  });
-
-  if (back && back.ok) {
+  if (back && back.token) {
     try {
-      const email = await auth.fetchEmail();
-      if (auth.account() && auth.account() !== email) store.reset(); // never mix two accounts
-      auth.setAccount(email);
+      const email = await auth.fetchEmail(back.token.value);
+      if (await mayUse(email)) { auth.setAccount(email); auth.saveToken(back.token, email); }
     } catch {
-      auth.dropToken();
       if (!auth.account()) return welcome('Google signed you in, but the connection dropped before we could finish. Please try again.');
     }
   }
@@ -78,8 +72,10 @@ async function boot() {
       || (back && back.error ? `Sign-in did not work (${back.error}). ` : '');
     return welcome(why + 'Sign in to see your lists on your PC and your phone. Tasks go straight between this device and Google.');
   }
+  me = auth.account();
+  openData();
   start();
-  if (auth.token()) { applyIntent(); store.sync({ pull: true }); }
+  if (auth.token(me)) { applyIntent(); store.sync({ pull: true }); }
   else if (back) { applyIntent(); store.sync(); } // renewal just failed: offer the button, do not loop
   else renew();
   setInterval(() => { if (!document.hidden) store.sync({ pull: true }); }, 5 * 60000);
@@ -87,9 +83,34 @@ async function boot() {
   window.addEventListener('offline', render);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { saveDetails(); store.flushNow(); }
-    else if (auth.token()) { if (Date.now() - store.state.syncedAt > 30000) store.sync({ pull: true }); }
+    else if (auth.token(me)) { if (Date.now() - store.state.syncedAt > 30000) store.sync({ pull: true }); }
     else renew();
   });
+}
+/** Each account has its own saved data and its own token, so that two windows on
+ *  different accounts cannot send one person's changes to the other. */
+function openData() {
+  const key = `${DATA}:${me}`, old = localStorage.getItem(DATA); // the first version did not name the account
+  if (old && !localStorage.getItem(key)) localStorage.setItem(key, old);
+  clearData(key);
+  const api = new Api({ getToken: () => auth.token(me), onExpired: () => { if (auth.token(me)) auth.dropToken(); } });
+  const lock = navigator.locks ? (fn) => navigator.locks.request('gt.sync', fn) : undefined;
+  store = new Store({ api, storage: localStorage, key, onChange: render, lock, onRejected: (m) => toast('Google refused a change: ' + m) });
+  window.addEventListener('storage', (e) => {
+    if (auth.account() !== me) location.reload();
+    else if (e.key === key) { store.load(); store.rev++; render(); }
+  });
+}
+function clearData(except) {
+  for (const k of Object.keys(localStorage)) if ((k === DATA || k.startsWith(DATA + ':')) && k !== except) localStorage.removeItem(k);
+}
+/** Switching accounts discards the previous one's local copy; ask if that would lose changes. */
+async function mayUse(email) {
+  const prev = auth.account();
+  if (!prev || prev === email) return true;
+  let unsent = 0;
+  try { unsent = JSON.parse(localStorage.getItem(`${DATA}:${prev}`) || localStorage.getItem(DATA)).queue.length; } catch { /* nothing saved */ }
+  return !unsent || Boolean(await ask({ title: 'Switch account?', text: `You signed in as ${email}, but changes made as ${prev} have not reached Google yet. Switching will lose them.`, ok: 'Switch and lose them', bad: true }));
 }
 /** Fetch a fresh token without interrupting someone who is typing. */
 async function renew() {
@@ -149,7 +170,7 @@ function renderSidebar() {
       const name = await ask({ title: 'New list', input: '', ok: 'Create list' });
       if (name) setView(store.addList(name));
     } }, icon('plus'), h('span', {}, 'New list')),
-    h('div', { className: 'who' }, h('span', {}, demo ? 'Sample tasks' : auth.account()),
+    h('div', { className: 'who' }, h('span', {}, demo ? 'Sample tasks' : me),
       h('button', { type: 'button', onclick: demo ? () => { location.href = location.pathname; } : signOut }, demo ? 'Leave' : 'Sign out')),
   );
 }
@@ -157,7 +178,7 @@ async function signOut() {
   saveDetails();
   const lost = store.pending ? ' Some changes have not reached Google yet and will be lost.' : '';
   if (!await ask({ title: 'Sign out?', text: 'Your tasks are removed from this device and stay in Google.' + lost, ok: 'Sign out', bad: Boolean(lost) })) return;
-  store.reset(); auth.signOut(); localStorage.removeItem(PREFS); location.reload();
+  store.reset(); auth.signOut(); clearData(); localStorage.removeItem(PREFS); location.reload();
 }
 function renderHeader() {
   const list = currentList();

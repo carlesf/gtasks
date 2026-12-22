@@ -17,7 +17,7 @@ browser's storage on each device until you sign out.
 npm start
 ```
 
-Open <http://localhost:5173/?demo> for sample tasks (Node 16 or later).
+Open <http://localhost:48730/?demo> for sample tasks (Node 16 or later).
 
 ## Set up Google sign-in (once)
 
@@ -29,7 +29,7 @@ Google requires every app to have its own client ID.
    **External** audience, then add your own address under **Test users**.
 4. Under **Clients**, create a client of type **Web application**. Under
    **Authorized redirect URIs**, add these exactly, including the final slash:
-   - `http://localhost:5173/`
+   - `http://localhost:48730/`, only if you want to sign in on a local copy
    - the address where you will host the app, for example `https://YOU.github.io/gtasks/`
 5. Copy the client ID into `app/js/config.js`. It is not a secret. The app does not use
    the client secret, so never put that in the project.
@@ -77,6 +77,15 @@ On a phone, press and hold a task to drag it.
 - **No times, repeats or reminders.** Google's Tasks API exposes only the due day.
   Set those in Google's own app.
 - Completed tasks are shown for the last 30 days.
+
+## Security notes
+
+- Every site under the same `https://NAME.github.io` address can read this app's stored
+  tasks and token. Keep third-party scripts off the others, or give the app its own address.
+- Whoever can push to the repository controls the app: use two-factor authentication.
+- Tasks are stored unencrypted in the browser until you sign out.
+- To cut off the app everywhere at once, remove it in your
+  [Google Account connections](https://myaccount.google.com/connections).
 
 ## Code
 

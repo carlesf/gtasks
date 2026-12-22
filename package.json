@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "node tools/serve.mjs",
-    "test": "node --test tests/store.test.mjs",
+    "test": "node --test tests/store.test.mjs tests/auth.test.mjs",
     "icons": "node tools/icons.mjs"
   }
 }
